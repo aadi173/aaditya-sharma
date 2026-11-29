@@ -4,9 +4,8 @@
 Usage:
     python checker.py /path/to/data_pack
 
-The checker writes flags.csv to the current working directory. Coverage and
-technician priorities are printed to the terminal. It uses only Python's
-standard library and does not modify the supplied data pack.
+The checker writes flags.csv to the current working directory. It uses only
+Python's standard library and does not modify the supplied data pack.
 """
 
 from __future__ import annotations
@@ -30,6 +29,8 @@ OUTPUT_FIELDS = [
     "issue",
     "action",
     "note",
+    "technician_destination",
+    "technician_reason",
 ]
 WEATHER_CHANNELS = (
     "temp_c",
@@ -1354,9 +1355,11 @@ def add_technician_recommendation_to_flags(
             - (parse_timestamp(flag["start_utc"]) or global_start)
         ),
     )
-    issue_flag["note"] = (
-        f"Q2 technician recommendation: visit {label}; {affected:,} observed readings are excluded across its flagged weather channels. "
-        + issue_flag["note"]
+    issue_flag["technician_destination"] = label
+    issue_flag["technician_reason"] = (
+        f"{affected:,} observed readings are excluded across the station's flagged weather channels. "
+        f"The leading issue is {issue_flag['issue']} in {issue_flag['channel']} "
+        f"from {issue_flag['start_utc']} to {issue_flag['end_utc']} UTC."
     )
 
 
@@ -1425,20 +1428,13 @@ def run(pack: Path, output: Path) -> int:
     )
     flags.write(output)
     print(f"Checked {len(data)} station file(s) from: {pack}")
-    print("\nQUESTION 1 - Data quality decision")
     print(f"Wrote {len(flags.flags)} flag(s) to: {output}")
-    print("\nReliable channel coverage (reliable / expected):")
-    for row in coverage:
-        print(
-            f"  {row['station_id']} {row['channel']}: "
-            f"{row['reliable_readings']}/{row['expected_readings']} ({row['reliability_pct']}%)"
-        )
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Check weather-station data and write flags.csv in the current directory; print channel coverage and technician priorities."
+        description="Check weather-station data and write flags.csv in the current directory."
     )
     parser.add_argument(
         "pack_folder",
