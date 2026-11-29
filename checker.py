@@ -1311,6 +1311,55 @@ def write_technician_report(
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def add_technician_recommendation_to_flags(
+    flags: list[dict[str, str]],
+    coverage: list[dict[str, str]],
+    stations: dict[str, dict[str, Any]],
+    global_start: datetime,
+    global_end: datetime,
+) -> None:
+    """Put the Q2 destination in the note of its highest-priority issue row."""
+    coverage_map = {(row["station_id"], row["channel"]): row for row in coverage}
+    candidates: dict[str, dict[str, Any]] = {}
+    for flag in flags:
+        if flag["action"] != "exclude" or flag["channel"] not in WEATHER_CHANNELS:
+            continue
+        candidate = candidates.setdefault(
+            flag["station_id"], {"channels": set(), "flags": []}
+        )
+        candidate["channels"].add(flag["channel"])
+        candidate["flags"].append(flag)
+
+    ranked = []
+    for station_id, candidate in candidates.items():
+        affected = sum(
+            int(coverage_map[(station_id, channel)]["excluded_readings"])
+            for channel in candidate["channels"]
+            if (station_id, channel) in coverage_map
+        )
+        ranked.append((affected, station_id, candidate))
+    if not ranked:
+        return
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    affected, station_id, candidate = ranked[0]
+    if affected <= 0:
+        return
+
+    station_name = stations.get(station_id, {}).get("name", "")
+    label = f"{station_id} ({station_name})" if station_name else station_id
+    issue_flag = max(
+        candidate["flags"],
+        key=lambda flag: (
+            (parse_timestamp(flag["end_utc"]) or global_end)
+            - (parse_timestamp(flag["start_utc"]) or global_start)
+        ),
+    )
+    issue_flag["note"] = (
+        f"Q2 technician recommendation: visit {label}; {affected:,} observed readings are excluded across its flagged weather channels. "
+        + issue_flag["note"]
+    )
+
+
 # ---------------------------------------------------------------------------
 # Main program
 # ---------------------------------------------------------------------------
@@ -1370,9 +1419,13 @@ def run(pack: Path, output: Path) -> int:
 
     output = output.expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    flags.write(output)
     coverage = build_coverage(data, stations, flags.flags, global_start, global_end)
+    add_technician_recommendation_to_flags(
+        flags.flags, coverage, stations, global_start, global_end
+    )
+    flags.write(output)
     print(f"Checked {len(data)} station file(s) from: {pack}")
+    print("\nQUESTION 1 - Data quality decision")
     print(f"Wrote {len(flags.flags)} flag(s) to: {output}")
     print("\nReliable channel coverage (reliable / expected):")
     for row in coverage:
@@ -1380,16 +1433,6 @@ def run(pack: Path, output: Path) -> int:
             f"  {row['station_id']} {row['channel']}: "
             f"{row['reliable_readings']}/{row['expected_readings']} ({row['reliability_pct']}%)"
         )
-    excluded_by_station: dict[str, int] = defaultdict(int)
-    for row in coverage:
-        excluded_by_station[row["station_id"]] += int(row["excluded_readings"])
-    if excluded_by_station:
-        priority = sorted(excluded_by_station.items(), key=lambda item: (-item[1], item[0]))
-        print("\nTechnician priority by excluded observed weather readings:")
-        for station_id, count in priority[:3]:
-            name = stations.get(station_id, {}).get("name", "")
-            label = f"{station_id} ({name})" if name else station_id
-            print(f"  {label}: {count} readings")
     return 0
 
 
@@ -1397,10 +1440,47 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Check weather-station data and write flags.csv in the current directory; print channel coverage and technician priorities."
     )
-    parser.add_argument("pack_folder", help="Path to the unpacked data-pack folder")
+    parser.add_argument(
+        "pack_folder",
+        nargs="?",
+        help="Path to the unpacked data-pack folder (defaults to a sibling folder named ridgeline_data_pack)",
+    )
     args = parser.parse_args()
+    pack_folder = args.pack_folder
+    if not pack_folder:
+        script_folder = Path(__file__).resolve().parent
+        search_folders = [script_folder, Path.cwd()]
+        named_candidates = [folder / "ridgeline_data_pack" for folder in search_folders]
+        pack_folder = next(
+            (str(path) for path in named_candidates if (path / "stations.csv").is_file() and (path / "data").is_dir()),
+            None,
+        )
+        if not pack_folder:
+            discovered = {
+                child.resolve()
+                for folder in search_folders
+                if folder.is_dir()
+                for child in folder.iterdir()
+                if child.is_dir() and (child / "stations.csv").is_file() and (child / "data").is_dir()
+            }
+            if len(discovered) == 1:
+                pack_folder = str(next(iter(discovered)))
+            elif len(discovered) > 1:
+                print(
+                    "Error: multiple data packs were found next to the script or in the current folder. "
+                    "Pass the pack folder path to choose one.",
+                    file=sys.stderr,
+                )
+                return 2
+        if not pack_folder:
+            print(
+                "Error: no data pack was supplied or discovered. Put one pack folder beside the script/current folder, "
+                "or pass its path, for example: python checker.py another_data_pack",
+                file=sys.stderr,
+            )
+            return 2
     try:
-        return run(Path(args.pack_folder), Path.cwd() / "flags.csv")
+        return run(Path(pack_folder), Path.cwd() / "flags.csv")
     except (FileNotFoundError, NotADirectoryError, ValueError, OSError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
