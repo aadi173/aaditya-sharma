@@ -29,8 +29,6 @@ OUTPUT_FIELDS = [
     "issue",
     "action",
     "note",
-    "technician_destination",
-    "technician_reason",
 ]
 WEATHER_CHANNELS = (
     "temp_c",
@@ -1355,12 +1353,6 @@ def add_technician_recommendation_to_flags(
             - (parse_timestamp(flag["start_utc"]) or global_start)
         ),
     )
-    issue_flag["technician_destination"] = label
-    issue_flag["technician_reason"] = (
-        f"{affected:,} observed readings are excluded across the station's flagged weather channels. "
-        f"The leading issue is {issue_flag['issue']} in {issue_flag['channel']} "
-        f"from {issue_flag['start_utc']} to {issue_flag['end_utc']} UTC."
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1422,10 +1414,6 @@ def run(pack: Path, output: Path) -> int:
 
     output = output.expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    coverage = build_coverage(data, stations, flags.flags, global_start, global_end)
-    add_technician_recommendation_to_flags(
-        flags.flags, coverage, stations, global_start, global_end
-    )
     flags.write(output)
     print(f"Checked {len(data)} station file(s) from: {pack}")
     print(f"Wrote {len(flags.flags)} flag(s) to: {output}")
