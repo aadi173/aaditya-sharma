@@ -1,7 +1,10 @@
-Keep the required four lines at the very top of `README.md`. Paste these sections below them:
+
 Name: Aaditya Sharma
+
 Email: sharmaaaditya1709@gmail.com
+
 Video Link: https://youtu.be/7DhrMyFe2Uo
+
 To run: python checker.py
 ## How to run
 
